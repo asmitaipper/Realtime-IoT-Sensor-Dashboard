@@ -13,125 +13,127 @@ import {
 const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:4000";
 
 function App() {
-  const [data, setData] = useState([]);
-  const [lastReading, setLastReading] = useState(null);
+  const [devices, setDevices] = useState([]);
+  const [selectedNode, setSelectedNode] = useState("NODE-01");
+  const [history, setHistory] = useState({});
+  const [latest, setLatest] = useState({});
   const [connection, setConnection] = useState("connecting");
+  const [alerts, setAlerts] = useState([]);
 
   useEffect(() => {
     let ws;
-    let reconnectTimer;
+    let timer;
     let disposed = false;
 
     const connect = () => {
       ws = new WebSocket(WS_URL);
       setConnection("connecting");
-
       ws.onopen = () => setConnection("live");
-
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          setLastReading(msg);
-          setData((prev) => [...prev, {
-            ...msg,
-            timeLabel: new Date(msg.timestamp).toLocaleTimeString()
-          }].slice(-60));
+          if (msg.type === "fleet") {
+            setDevices(msg.devices);
+            return;
+          }
+          if (msg.type === "readings" && Array.isArray(msg.batch)) {
+            const label = new Date(msg.timestamp).toLocaleTimeString();
+            setLatest((prev) => {
+              const next = { ...prev };
+              msg.batch.forEach((r) => { next[r.nodeId] = r; });
+              return next;
+            });
+            setHistory((prev) => {
+              const next = { ...prev };
+              msg.batch.forEach((r) => {
+                next[r.nodeId] = [...(next[r.nodeId] || []), { ...r, timeLabel: label }].slice(-60);
+              });
+              return next;
+            });
+            const newAlerts = msg.batch
+              .filter((r) => r.anomaly)
+              .map((r) => ({ id: `${r.nodeId}-${r.timestamp}`, nodeId: r.nodeId, time: label, reasons: r.reasons.join(" · ") }));
+            if (newAlerts.length) {
+              setAlerts((prev) => [...newAlerts, ...prev].slice(0, 20));
+            }
+          }
         } catch {
           setConnection("error");
         }
       };
-
       ws.onerror = () => setConnection("error");
       ws.onclose = () => {
         if (!disposed) {
           setConnection("reconnecting");
-          reconnectTimer = window.setTimeout(connect, 2000);
+          timer = window.setTimeout(connect, 2000);
         }
       };
     };
 
     connect();
-
     return () => {
       disposed = true;
-      window.clearTimeout(reconnectTimer);
+      window.clearTimeout(timer);
       ws?.close();
     };
   }, []);
 
-  const anomalyCount = data.filter(d => d.anomaly).length;
-  const averageTemperature = useMemo(() => {
-    if (!data.length) return "--";
-    return `${(data.reduce((sum, reading) => sum + reading.temperature, 0) / data.length).toFixed(1)} °C`;
-  }, [data]);
+  const series = history[selectedNode] || [];
+  const current = latest[selectedNode] || null;
+  const avgTemp = useMemo(() => {
+    if (!series.length) return "--";
+    return `${(series.reduce((s, r) => s + r.temperature, 0) / series.length).toFixed(1)}°C`;
+  }, [series]);
 
   return (
-    <div className="app">
-      <header className="header">
+    <div className="pg-shell">
+      <header className="pg-header">
         <div>
-          <p className="eyebrow">Operations monitor · live demo</p>
-          <h1>Realtime IoT Sensor Dashboard</h1>
-          <p>Node.js backend + React dashboard streaming simulated sensor data.</p>
+          <p className="pg-eyebrow">PULSEGRID · MULTI-NODE WEBSOCKET CLIENT</p>
+          <h1>{selectedNode} · {current?.deviceName || "Connecting"}</h1>
         </div>
-        <span className={`connection connection-${connection}`} role="status">● {connection}</span>
+        <div className="pg-controls">
+          <select value={selectedNode} onChange={(e) => setSelectedNode(e.target.value)}>
+            {(devices.length ? devices : [{ id: "NODE-01", name: "Server Rack Alpha" }]).map((d) => (
+              <option key={d.id} value={d.id}>{d.id} — {d.name}</option>
+            ))}
+          </select>
+          <span className={`pg-status ${connection}`}>{connection.toUpperCase()}</span>
+        </div>
       </header>
 
-      <section className="cards">
-        <div className="card">
-          <h3>Latest Temperature</h3>
-          <p>{lastReading ? `${lastReading.temperature} °C` : "--"}</p>
-        </div>
-        <div className="card">
-          <h3>Latest Humidity</h3>
-          <p>{lastReading ? `${lastReading.humidity} %` : "--"}</p>
-        </div>
-        <div className="card">
-          <h3>Latest Vibration</h3>
-          <p>{lastReading ? lastReading.vibration : "--"}</p>
-        </div>
-        <div className={`card ${lastReading?.anomaly ? "card-alert" : ""}`}>
-          <h3>Status</h3>
-          <p>{lastReading ? (lastReading.anomaly ? "ANOMALY" : "Normal") : "--"}</p>
-        </div>
-        <div className="card">
-          <h3>Anomalies (last 60s)</h3>
-          <p>{anomalyCount}</p>
-        </div>
-        <div className="card">
-          <h3>Average temperature</h3>
-          <p>{averageTemperature}</p>
-        </div>
+      <section className="pg-kpis">
+        <div className="pg-card"><span>TEMP</span><strong>{current ? `${current.temperature}°C` : "--"}</strong></div>
+        <div className="pg-card"><span>HUMIDITY</span><strong>{current ? `${current.humidity}%` : "--"}</strong></div>
+        <div className="pg-card"><span>VIBRATION</span><strong>{current ? `${current.vibration}g` : "--"}</strong></div>
+        <div className="pg-card"><span>PM2.5</span><strong>{current ? current.pm25 : "--"}</strong></div>
+        <div className="pg-card"><span>AVG TEMP</span><strong>{avgTemp}</strong></div>
+        <div className={`pg-card ${current?.anomaly ? "alert" : ""}`}><span>STATE</span><strong>{current ? (current.anomaly ? "ALERT" : "OK") : "--"}</strong></div>
       </section>
 
-      <section className="chart-section">
-        <h2>Sensor readings <span className="section-note">Last 60 samples · thresholds are demo rules</span></h2>
+      <section className="pg-panel">
+        <h2>LIVE TELEMETRY WAVEFORM (60 SAMPLES)</h2>
         <ResponsiveContainer width="100%" height={300}>
-          <LineChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" />
+          <LineChart data={series}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#d5e4e1" />
             <XAxis dataKey="timeLabel" />
             <YAxis />
             <Tooltip />
             <Legend />
-            <Line
-              type="monotone"
-              dataKey="temperature"
-              stroke="#ff7300"
-              dot={false}
-            />
-            <Line
-              type="monotone"
-              dataKey="humidity"
-              stroke="#387908"
-              dot={false}
-            />
-            <Line
-              type="monotone"
-              dataKey="vibration"
-              stroke="#007bff"
-              dot={false}
-            />
+            <Line type="monotone" dataKey="temperature" stroke="#cf6744" dot={false} strokeWidth={2} />
+            <Line type="monotone" dataKey="humidity" stroke="#2f7d73" dot={false} strokeWidth={2} />
+            <Line type="monotone" dataKey="pm25" stroke="#825aa3" dot={false} strokeWidth={2} />
           </LineChart>
         </ResponsiveContainer>
+      </section>
+
+      <section className="pg-panel">
+        <h2>RECENT ANOMALIES ({alerts.length})</h2>
+        {alerts.length === 0 ? <p className="pg-muted">All nodes nominal.</p> : (
+          <ul className="pg-alerts">
+            {alerts.map((a) => <li key={a.id}><strong>{a.nodeId}</strong> — {a.reasons} <span>{a.time}</span></li>)}
+          </ul>
+        )}
       </section>
     </div>
   );

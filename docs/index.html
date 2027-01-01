@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseGrid — Live IoT Telemetry Console</title>
+  <meta
+    name="description"
+    content="Architectural multi-node IoT telemetry console featuring radial sensor gauges, live oscilloscope waveforms, fault injection, configurable anomaly thresholds, alert logs, WebSocket auto-connect, and CSV export."
+  />
+  <meta name="theme-color" content="#eef5f4" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="console-shell">
+    <!-- Left Hardware Control Rail -->
+    <aside class="rail" aria-label="Device fleet and telemetry controls">
+      <div class="rail-brand">
+        <img src="favicon.svg" alt="" width="34" height="34" />
+        <div>
+          <strong>PULSEGRID</strong>
+          <small>IOT TELEMETRY v2.0</small>
+        </div>
+      </div>
+
+      <div class="source-box">
+        <div class="source-row">
+          <span class="led" id="streamLed"></span>
+          <span class="mono strong" id="streamSourceLabel">SIMULATOR</span>
+        </div>
+        <button type="button" class="mini-btn" id="connectWsBtn" title="Attempt WebSocket connection to ws://localhost:4000">Try WS :4000</button>
+      </div>
+
+      <section class="rail-block">
+        <h2 class="rail-heading">Fleet Nodes (4)</h2>
+        <div class="node-list" id="nodeList"></div>
+      </section>
+
+      <section class="rail-block">
+        <h2 class="rail-heading">Sample Rate</h2>
+        <div class="rate-row" id="rateRow">
+          <button type="button" class="rate-btn" data-rate="500">0.5s</button>
+          <button type="button" class="rate-btn active" data-rate="1000">1s</button>
+          <button type="button" class="rate-btn" data-rate="2000">2s</button>
+          <button type="button" class="rate-btn" data-rate="5000">5s</button>
+        </div>
+      </section>
+
+      <section class="rail-block">
+        <h2 class="rail-heading">Fault Injection</h2>
+        <div class="inject-col">
+          <button type="button" class="inject-btn heat" data-inject="heat">▲ Inject Heat Spike</button>
+          <button type="button" class="inject-btn vib" data-inject="vibration">▲ Inject Vibration Burst</button>
+          <button type="button" class="inject-btn hum" data-inject="humidity">▼ Drop Humidity</button>
+        </div>
+      </section>
+
+      <section class="rail-block">
+        <h2 class="rail-heading">Alert Thresholds</h2>
+        <div class="thresh-group">
+          <div class="thresh-head"><span>Max Temp</span><strong class="mono" id="tTempVal">34°C</strong></div>
+          <input type="range" id="tTemp" min="15" max="45" step="1" value="34" />
+        </div>
+        <div class="thresh-group">
+          <div class="thresh-head"><span>Min Humidity</span><strong class="mono" id="tHumVal">32%</strong></div>
+          <input type="range" id="tHum" min="15" max="60" step="1" value="32" />
+        </div>
+        <div class="thresh-group">
+          <div class="thresh-head"><span>Max Vibration</span><strong class="mono" id="tVibVal">0.085g</strong></div>
+          <input type="range" id="tVib" min="0.03" max="0.16" step="0.005" value="0.085" />
+        </div>
+        <div class="thresh-group">
+          <div class="thresh-head"><span>Max PM2.5</span><strong class="mono" id="tPmVal">50</strong></div>
+          <input type="range" id="tPm" min="20" max="90" step="5" value="50" />
+        </div>
+      </section>
+
+      <div class="rail-foot">
+        <a href="https://github.com/asmitaipper/Realtime-IoT-Sensor-Dashboard" target="_blank" rel="noopener noreferrer">GitHub Source ↗</a>
+        <span>By Asmita Ipper</span>
+      </div>
+    </aside>
+
+    <!-- Main Telemetry Workspace -->
+    <div class="workspace">
+      <header class="status-strip">
+        <div class="strip-left">
+          <span class="node-tag mono" id="activeNodeTag">NODE-01</span>
+          <h1 id="activeNodeTitle">Server Rack Alpha</h1>
+          <span class="zone-chip" id="activeNodeZone">Zone A</span>
+        </div>
+
+        <div class="strip-right">
+          <span class="clock mono" id="liveClock">00:00:00</span>
+          <button type="button" class="ctrl-btn primary" id="pauseBtn">❚❚ Pause</button>
+          <button type="button" class="ctrl-btn" id="stepBtn">▸ Step</button>
+          <button type="button" class="ctrl-btn" id="exportCsvBtn">↓ CSV</button>
+        </div>
+      </header>
+
+      <main class="bento">
+        <!-- Row 1: 4 Radial Gauges -->
+        <section class="gauge-row" id="gaugeRow"></section>
+
+        <!-- Row 2: Live Multi-Channel Oscilloscope -->
+        <section class="panel scope-panel">
+          <div class="panel-head">
+            <div>
+              <h2>LIVE OSCILLOSCOPE</h2>
+              <span class="sub">Last 60 samples · dashed lines mark active thresholds · dots mark anomalies</span>
+            </div>
+            <div class="channel-toggles" id="channelToggles">
+              <button type="button" class="ch-pill active temp" data-ch="temperature">TEMP °C</button>
+              <button type="button" class="ch-pill active hum" data-ch="humidity">HUM %</button>
+              <button type="button" class="ch-pill active vib" data-ch="vibration">VIB ×1000</button>
+              <button type="button" class="ch-pill pm" data-ch="pm25">PM2.5</button>
+            </div>
+          </div>
+          <div class="scope-wrap">
+            <svg id="scopeSvg" viewBox="0 0 920 260" preserveAspectRatio="none" aria-label="Live sensor waveform"></svg>
+          </div>
+        </section>
+
+        <!-- Row 3: Fleet Matrix + Alert Log -->
+        <div class="bottom-split">
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>FLEET MATRIX</h2>
+                <span class="sub">Real-time health across all 4 sensor nodes</span>
+              </div>
+              <span class="mono sub" id="sampleCounter">0 samples</span>
+            </div>
+            <div class="table-wrap">
+              <table id="fleetTable">
+                <thead>
+                  <tr><th>Node</th><th>Zone</th><th>Temp</th><th>Hum</th><th>Vib</th><th>PM2.5</th><th>State</th></tr>
+                </thead>
+                <tbody id="fleetTbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>INCIDENT LOG</h2>
+                <span class="sub" id="alertSummary">0 active alerts</span>
+              </div>
+              <button type="button" class="mini-btn" id="clearAlertsBtn">Clear</button>
+            </div>
+            <div class="alert-feed" id="alertFeed"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
